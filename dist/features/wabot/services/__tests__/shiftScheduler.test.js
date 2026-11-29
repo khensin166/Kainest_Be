@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { parseIndonesianDateText, parseShiftSheetValues, } from "../../../../infrastructure/google/sheetClient.js";
-import { buildReminderMessage, resolveActivityShiftType, } from "../ShiftSchedulerService.js";
+import { buildReminderMessage, DEFAULT_HYBRID_SHIFT_ACTIVITIES, isShiftReminderOwner, resolveActivityShiftType, resolveExtraWorshipShiftType, } from "../ShiftSchedulerService.js";
 describe("Google Sheet ALTO Hybrid Parser & Reminder Builder", () => {
     it("parses Indonesian holiday dates accurately", () => {
         expect(parseIndonesianDateText("25 DESEMBER 2026")).toBe("2026-12-25");
@@ -52,5 +52,31 @@ describe("Google Sheet ALTO Hybrid Parser & Reminder Builder", () => {
         const msgHolidayMorning = buildReminderMessage("Kenan", { activity_name: "Selamat Hari Libur Nasional! Sarapan santai 🎉", time_start: "08:30" }, "LS", "LS", { holidayTodayName: "Hari Raya Natal [Libur Nasional]" });
         expect(msgHolidayMorning).toContain("🎉 Libur Nasional: Hari Raya Natal [Libur Nasional]");
         expect(msgHolidayMorning).toContain("me-time");
+    });
+    it("filters shift reminder recipient to owner only so non-owner users never double-blast", () => {
+        expect(isShiftReminderOwner({ name: "Kenan Tomfie Bukit" }, "Kenan")).toBe(true);
+        expect(isShiftReminderOwner({ name: "kenan" }, "Kenan")).toBe(true);
+        expect(isShiftReminderOwner({ name: "Novrael Marbun" }, "Kenan")).toBe(false);
+        expect(isShiftReminderOwner({ name: null }, "Kenan")).toBe(false);
+    });
+    it("resolves weekend worship reminders for Shift 1/2/3 at H-1 hour", () => {
+        // Sabtu (6) + Shift 3 -> 16:00 (reminder 15:00)
+        expect(resolveExtraWorshipShiftType("3", 6)).toBe("WORSHIP_SAT_S3");
+        // Minggu (0) + Shift 1 -> 16:00 (reminder 15:00)
+        expect(resolveExtraWorshipShiftType("1", 0)).toBe("WORSHIP_SUN_S1");
+        // Minggu (0) + Shift 2 -> 10:00 (reminder 09:00)
+        expect(resolveExtraWorshipShiftType("2", 0)).toBe("WORSHIP_SUN_S2");
+        // Minggu (0) + Shift 3 -> 16:00 (reminder 15:00)
+        expect(resolveExtraWorshipShiftType("3", 0)).toBe("WORSHIP_SUN_S3");
+        // Hari kerja / LS / Sabtu Shift 1-2 tidak dapat duplikat worship ekstra
+        expect(resolveExtraWorshipShiftType("3", 1)).toBeNull();
+        expect(resolveExtraWorshipShiftType("1", 6)).toBeNull();
+        expect(resolveExtraWorshipShiftType("2", 6)).toBeNull();
+        expect(resolveExtraWorshipShiftType("LS", 0)).toBeNull();
+        const byType = new Map(DEFAULT_HYBRID_SHIFT_ACTIVITIES.filter((a) => a.shift_type.startsWith("WORSHIP_")).map((a) => [a.shift_type, a]));
+        expect(byType.get("WORSHIP_SAT_S3")).toMatchObject({ time_start: "16:00", reminder_time: "15:00" });
+        expect(byType.get("WORSHIP_SUN_S1")).toMatchObject({ time_start: "16:00", reminder_time: "15:00" });
+        expect(byType.get("WORSHIP_SUN_S2")).toMatchObject({ time_start: "10:00", reminder_time: "09:00" });
+        expect(byType.get("WORSHIP_SUN_S3")).toMatchObject({ time_start: "16:00", reminder_time: "15:00" });
     });
 });

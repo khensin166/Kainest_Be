@@ -80,6 +80,11 @@ export const DEFAULT_HYBRID_SHIFT_ACTIVITIES = [
     { shift_type: "LS_HOLIDAY", activity_name: "Ngemil sore & makan buah 🍌", time_start: "15:30", reminder_time: "15:00", note: "Me-time, hobi, atau olahraga ringan" },
     { shift_type: "LS_HOLIDAY", activity_name: "Makan malam & santai", time_start: "19:00", reminder_time: "18:30", note: "Istirahat malam yang nyaman" },
     { shift_type: "LS_HOLIDAY", activity_name: "Rehat malam & cek jadwal besok", time_start: "21:30", reminder_time: "21:00", note: "Cek apakah besok masuk kerja atau masih libur" },
+    // ── PENGINGAT IBADAH KHUSUS SHIFT AKHIR PEKAN (H-1 JAM) ──────────────────
+    { shift_type: "WORSHIP_SAT_S3", activity_name: "Persiapan Ibadah Sore (16:00 WIB) ⛪", time_start: "16:00", reminder_time: "15:00", note: "1 jam lagi Ibadah jam 16:00 WIB! Setelah bangun siang sebelum Shift 3 malam nanti, yuk siap-siap berangkat ibadah." },
+    { shift_type: "WORSHIP_SUN_S1", activity_name: "Persiapan Ibadah Sore (16:00 WIB) ⛪", time_start: "16:00", reminder_time: "15:00", note: "1 jam lagi Ibadah sore jam 16:00 WIB! Setelah pulang dari Shift 1 pagi, yuk siap-siap ke gereja." },
+    { shift_type: "WORSHIP_SUN_S2", activity_name: "Persiapan Ibadah Pagi (10:00 WIB) ⛪", time_start: "10:00", reminder_time: "09:00", note: "1 jam lagi Ibadah pagi jam 10:00 WIB! Yuk siap-siap berangkat sebelum nanti masuk Shift 2 siang." },
+    { shift_type: "WORSHIP_SUN_S3", activity_name: "Persiapan Ibadah Sore (16:00 WIB) ⛪", time_start: "16:00", reminder_time: "15:00", note: "1 jam lagi Ibadah sore jam 16:00 WIB! Setelah bangun siang sebelum Shift 3 malam nanti, yuk siap-siap ke gereja." },
 ];
 /**
  * Memetakan shift_type mentah dari spreadsheet ("WFO", "WFH", "LS", "1", "2", "3")
@@ -99,6 +104,36 @@ export function resolveActivityShiftType(rawShiftType, dayOfWeek) {
         return "LS_HOLIDAY";
     }
     return normalized;
+}
+/**
+ * Mengembalikan tipe aktivitas ibadah tambahan khusus akhir pekan (Sabtu/Minggu)
+ * saat sedang menjalani jadwal Shift 1/2/3.
+ */
+export function resolveExtraWorshipShiftType(rawShiftType, dayOfWeek) {
+    const normalized = rawShiftType.trim().toUpperCase();
+    if (dayOfWeek === 6 && normalized === "3")
+        return "WORSHIP_SAT_S3";
+    if (dayOfWeek === 0) {
+        if (normalized === "1")
+            return "WORSHIP_SUN_S1";
+        if (normalized === "2")
+            return "WORSHIP_SUN_S2";
+        if (normalized === "3")
+            return "WORSHIP_SUN_S3";
+    }
+    return null;
+}
+/**
+ * Memastikan hanya user pemilik (default nama mengandung "Kenan", dapat dioverride via SHIFT_REMINDER_OWNER_NAME)
+ * yang dijadwalkan & menerima blast saat SHIFT_REMINDER_TARGET_JID aktif,
+ * sehingga jadwal user lain (mis. Novrael) tidak pernah nyasar ke grup WA pribadi.
+ */
+export function isShiftReminderOwner(user, ownerNameFilter = process.env.SHIFT_REMINDER_OWNER_NAME || "Kenan") {
+    const filter = ownerNameFilter.trim().toLowerCase();
+    if (!filter)
+        return true;
+    const userName = (user.name || "").trim().toLowerCase();
+    return userName.includes(filter);
 }
 /**
  * Seed idempoten ShiftActivity untuk jadwal Hybrid ALTO & Hari Libur.
@@ -222,6 +257,7 @@ export async function syncSheetToDatabase(targetDate = new Date()) {
             .filter((u) => u.name)
             .map((u) => ({ id: u.id, nameLower: u.name.toLowerCase() }))
             .sort((a, b) => b.nameLower.length - a.nameLower.length);
+        const overrideTargetJid = process.env.SHIFT_REMINDER_TARGET_JID?.trim() || "";
         const matchedUserIds = new Set();
         let successCount = 0;
         for (const shift of shiftsFromSheet) {
@@ -229,6 +265,10 @@ export async function syncSheetToDatabase(targetDate = new Date()) {
             const matchedUser = dbUsers.find((u) => sheetNameLower.includes(u.nameLower) || u.nameLower.includes(sheetNameLower));
             if (!matchedUser)
                 continue;
+            // Jika mode grup/target pribadi aktif, sinkronkan hanya jadwal milik pemilik (Kenan)
+            if (overrideTargetJid && !isShiftReminderOwner({ name: matchedUser.nameLower })) {
+                continue;
+            }
             matchedUserIds.add(matchedUser.id);
             await prisma.userShift.upsert({
                 where: { userId_date: { userId: matchedUser.id, date: new Date(shift.date) } },
@@ -308,6 +348,11 @@ export async function scheduleRemindersForToday() {
         const overrideTargetJid = process.env.SHIFT_REMINDER_TARGET_JID?.trim() || "";
         for (const userShift of todayShifts) {
             const user = userShift.user;
+            // Anti-double-blast: saat SHIFT_REMINDER_TARGET_JID aktif, hanya jadwalkan & kirim milik pemilik (Kenan)
+            if (overrideTargetJid && !isShiftReminderOwner(user)) {
+                logger.info(`[Scheduler] Skip user non-owner (${user.name || user.id}) agar tidak double blast ke grup target.`);
+                continue;
+            }
             const targetRecipient = overrideTargetJid || user.phone_number;
             if (!targetRecipient)
                 continue;
@@ -316,6 +361,12 @@ export async function scheduleRemindersForToday() {
             // Fallback ke tipe dasar jika variasi hari khusus tidak ditemukan
             if (matchingActivities.length === 0 && resolvedShiftType !== userShift.shift_type) {
                 matchingActivities = activities.filter((a) => a.shift_type === userShift.shift_type);
+            }
+            // Tambahkan pengingat ibadah khusus akhir pekan (Sabtu S3 @ 16:00, Minggu S1/S3 @ 16:00, Minggu S2 @ 10:00)
+            const extraWorshipType = resolveExtraWorshipShiftType(userShift.shift_type, dayOfWeek);
+            if (extraWorshipType) {
+                const worshipActivities = activities.filter((a) => a.shift_type === extraWorshipType);
+                matchingActivities = [...matchingActivities, ...worshipActivities];
             }
             for (const activity of matchingActivities) {
                 const [rHour, rMin] = activity.reminder_time.split(":").map(Number);
