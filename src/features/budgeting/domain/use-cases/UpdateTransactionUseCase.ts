@@ -2,6 +2,8 @@ import { transactionRepository } from "../../data/TransactionRepository.js";
 import { budgetRepository } from "../../data/BudgetRepository.js";
 import { TransactionType } from "@prisma/client";
 
+const MAX_TRANSACTION_AMOUNT = 1_000_000_000_000;
+
 interface UpdateInput {
   amount?: number;
   categoryId?: string;
@@ -20,7 +22,21 @@ export const updateTransactionUseCase = async (transactionId: string, userId: st
 
     // 2. Siapkan data update
     const updateData: any = {};
-    if (input.amount) updateData.amount = input.amount;
+    if (input.amount !== undefined) {
+      if (
+        typeof input.amount !== "number" ||
+        !Number.isFinite(input.amount) ||
+        input.amount <= 0 ||
+        input.amount > MAX_TRANSACTION_AMOUNT
+      ) {
+        return {
+          success: false,
+          status: 400,
+          message: "Nominal transaksi harus berupa angka positif yang valid.",
+        };
+      }
+      updateData.amount = input.amount;
+    }
     if (input.categoryId) updateData.categoryId = input.categoryId;
     if (input.note !== undefined) updateData.note = input.note; // Note bisa diupdate jadi kosong string
     if (input.date) {

@@ -22,9 +22,12 @@ export const updateNoteUseCase = async (
     }
     // --- 3. LOGIKA KEAMANAN BARU ---
     const isAuthor = note.authorId === userId;
-    const isPartnerEditor =
-      note.coupleId === coupleId && // Apakah note ini milik pasangan?
-      note.partnerPermission === "EDITOR"; // Dan apakah saya punya izin EDITOR?
+    const isPartnerEditor = Boolean(
+      note.coupleId &&
+      coupleId &&
+      note.coupleId === coupleId &&
+      note.partnerPermission === "EDITOR"
+    );
 
     // JIKA BUKAN author DAN BUKAN partner editor, TOLAK
     if (!isAuthor && !isPartnerEditor) {
@@ -34,10 +37,16 @@ export const updateNoteUseCase = async (
         message: "You are not authorized to edit this note",
       };
     }
+
+    // Hanya author asli yang boleh mengubah visibilitas publik (is_public)
+    const sanitizedData: NoteUpdateData = { ...data };
+    if (!isAuthor && "is_public" in sanitizedData) {
+      delete sanitizedData.is_public;
+    }
     // --- BATAS LOGIKA BARU ---
 
     // 2. Lakukan update
-    const updatedNote = await noteRepository.updateNote(noteId, data);
+    const updatedNote = await noteRepository.updateNote(noteId, sanitizedData);
     return { success: true, data: updatedNote };
   } catch (error) {
     console.error(error);

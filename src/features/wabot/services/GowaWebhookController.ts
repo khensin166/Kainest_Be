@@ -136,9 +136,13 @@ export const gowaWebhookController = async (c: Context) => {
   const correlationId = c.get("correlationId");
 
   try {
-    // 1. Baca raw body untuk mendukung verifikasi HMAC-SHA256 opsional (zero-downtime)
+    // 1. Baca raw body untuk verifikasi HMAC-SHA256 (wajib/fail-closed di production)
     const rawBodyText = await c.req.text();
     const webhookSecret = process.env.GOWA_WEBHOOK_SECRET?.trim();
+    if (!webhookSecret && process.env.NODE_ENV === "production") {
+      logger.error("[GowaWebhook] GOWA_WEBHOOK_SECRET wajib diatur di production (fail-closed).");
+      return c.json({ success: false, message: "Webhook secret is not configured" }, 503);
+    }
     if (webhookSecret) {
       const sigHeader =
         c.req.header("x-hub-signature-256") || c.req.header("x-webhook-signature");
