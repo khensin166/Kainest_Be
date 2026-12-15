@@ -6,6 +6,54 @@ import { isValidWhatsAppRecipient } from "../../../utils/securityHelpers.js";
 
 const RECEIPT_AI_URL = process.env.RECEIPT_AI_URL || "https://receipt-ai.kenantomfie.com";
 const RECEIPT_AI_TOKEN = process.env.RECEIPT_AI_TOKEN || "";
+const FRONTEND_BASE_URL = (process.env.FRONTEND_URL || "https://kainest.kenantomfie.com").replace(/\/+$/, "");
+const SPLIT_BLAST_DAILY_LIMIT = 10;
+const SPLIT_BLAST_WINDOW_MS = 24 * 60 * 60 * 1000;
+const splitBlastUsageMap = new Map<string, { count: number; resetAt: number }>();
+
+/**
+ * Membangun pesan blast Split Bill secara deterministik dari data sesi tersimpan di DB
+ * (mencegah penyalahgunaan endpoint sebagai open WhatsApp spam/phishing relay).
+ */
+export function buildSplitBlastMessage(session: {
+  id: string;
+  summaryText: string;
+}): string {
+  const shareUrl = `${FRONTEND_BASE_URL}/share/split/${session.id}`;
+  const promoFooter = [
+    "",
+    "----------------------------------",
+    "⚡ *Mau Split Bill Otomatis & Kelola Keuangan Praktis?*",
+    "Gunakan aplikasi *Kainest* untuk scan struk pake AI, bagi tagihan adil, dan atur dompet keuanganmu! 🚀",
+    "",
+    `🌐 *Website Kainest:* ${FRONTEND_BASE_URL}`,
+    `🔗 *Akses Tagihan Ini Online:* ${shareUrl}`,
+  ].join("\n");
+
+  const baseText = (session.summaryText || "").trim();
+  return baseText ? `${baseText}${promoFooter}` : promoFooter.trim();
+}
+
+export function checkAndConsumeSplitBlastQuota(
+  userId: string,
+  nowMs: number = Date.now()
+): { allowed: boolean; remaining: number } {
+  const existing = splitBlastUsageMap.get(userId);
+  if (!existing || nowMs >= existing.resetAt) {
+    splitBlastUsageMap.set(userId, { count: 1, resetAt: nowMs + SPLIT_BLAST_WINDOW_MS });
+    return { allowed: true, remaining: SPLIT_BLAST_DAILY_LIMIT - 1 };
+  }
+  if (existing.count >= SPLIT_BLAST_DAILY_LIMIT) {
+    return { allowed: false, remaining: 0 };
+  }
+  existing.count += 1;
+  return { allowed: true, remaining: SPLIT_BLAST_DAILY_LIMIT - existing.count };
+}
+
+export function resetSplitBlastQuotaForTest() {
+  splitBlastUsageMap.clear();
+}
+
 const MAX_RECEIPT_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_RECEIPT_MIME_TYPES = new Set([
   "image/jpeg",
@@ -140,6 +188,7 @@ export const getSharedSplitController = async (c: Context) => {
 
 /**
  * Blast pesan Split Bill via WA Bot (Kainest-GOWA)
+ * Terikat ke SplitBillSession milik user yang sedang login (mencegah arbitrary spam relay).
  */
 export const blastSplitBillController = async (c: Context) => {
   try {
@@ -148,25 +197,43 @@ export const blastSplitBillController = async (c: Context) => {
       return c.json({ error: "Unauthorized" }, 401);
     }
 
-    const { targetPhone, message } = await c.req.json();
+    const { sessionId, targetPhone } = await c.req.json();
 
-    if (!targetPhone || !message || typeof targetPhone !== "string" || typeof message !== "string") {
-      return c.json({ error: "Target dan pesan harus diisi" }, 400);
+    if (!sessionId || typeof sessionId !== "string" || !targetPhone || typeof targetPhone !== "string") {
+      return c.json({ error: "ID sesi split bill dan nomor tujuan wajib diisi" }, 400);
     }
     if (!isValidWhatsAppRecipient(targetPhone)) {
       return c.json({ error: "Format nomor WhatsApp atau Group JID tidak valid" }, 400);
     }
-    if (message.trim().length === 0 || message.length > 2000) {
-      return c.json({ error: "Panjang pesan harus antara 1 hingga 2000 karakter" }, 400);
+
+    // Verifikasi kepemilikan SplitBillSession di database
+    const splitSession = await SplitBillSessionRepository.getSessionById(sessionId.trim());
+    if (!splitSession) {
+      return c.json({ error: "Sesi split bill tidak ditemukan" }, 404);
+    }
+    if (splitSession.userId !== session.user.id) {
+      return c.json({ error: "Anda tidak memiliki izin untuk mengirim tagihan ini" }, 403);
     }
 
-    // Mengirim WA menggunakan fungsi bawaan GOWA terpusat
-    await sendTextViaGowa(targetPhone.trim(), message);
+    // Batasi kuota harian per user agar bot WA tidak disalahgunakan untuk spam
+    const quota = checkAndConsumeSplitBlastQuota(session.user.id);
+    if (!quota.allowed) {
+      return c.json(
+        { error: `Batas pengiriman blast split bill harian (${SPLIT_BLAST_DAILY_LIMIT}x/hari) telah tercapai.` },
+        429
+      );
+    }
 
-    return c.json({ status: "success", message: "Blast dikirim!" });
+    // Bangun pesan secara deterministik di sisi server dari data sesi terverifikasi
+    const messageToSend = buildSplitBlastMessage(splitSession);
+
+    // Mengirim WA menggunakan fungsi bawaan GOWA terpusat
+    await sendTextViaGowa(targetPhone.trim(), messageToSend);
+
+    return c.json({ status: "success", message: "Blast dikirim!", remainingQuota: quota.remaining });
   } catch (error: any) {
     console.error("[SplitController] Error blast WA:", error);
-    return c.json({ error: "Gagal mengirim WhatsApp", details: error.message }, 500);
+    return c.json({ error: "Gagal mengirim WhatsApp" }, 500);
   }
 };
 

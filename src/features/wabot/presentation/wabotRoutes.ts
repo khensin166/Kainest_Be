@@ -24,6 +24,7 @@ import {
   proxyLogoutDevice,
   proxyGetDeviceLogin
 } from "../services/DeviceProxyController.js";
+import { getNextAlarmController } from "../services/NextAlarmController.js";
 
 import { rateLimiter } from 'hono-rate-limiter';
 export const wabotRoute = new Hono();
@@ -35,10 +36,18 @@ const webhookRateLimiter = rateLimiter({
   standardHeaders: "draft-6",
   keyGenerator: (c) => extractClientIp(c),
 });
+
+// Rate limiter khusus endpoint sinkronisasi alarm HP (30 request per menit)
+const alarmRateLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-6",
+  keyGenerator: (c) => extractClientIp(c),
+});
 // ==========================================
-// Rute Konfigurasi User (Perlu JWT Login)
+// Rute Konfigurasi WaBot (Admin Only)
 // ==========================================
-wabotRoute.use("/config", authMiddleware);
+wabotRoute.use("/config", requireAdmin);
 wabotRoute.post("/config", saveConfigController);
 wabotRoute.get("/config", getConfigController);
 
@@ -60,6 +69,12 @@ wabotRoute.post("/info", botAuthMiddleware, saveBotInfoController);
 // Rute Webhook dari n8n/Bot (Perlu API Key)
 // ==========================================
 wabotRoute.post("/transactions", webhookRateLimiter, botAuthMiddleware, addBotTransactionController);
+
+// ==========================================
+// Rute Sinkronisasi Alarm HP (Apple Shortcuts / MacroDroid)
+// Dilindungi X-Alarm-Token (ALARM_API_SECRET)
+// ==========================================
+wabotRoute.get("/next-alarm", alarmRateLimiter, getNextAlarmController);
 
 // ==========================================
 // Rute Webhook dari GOWA

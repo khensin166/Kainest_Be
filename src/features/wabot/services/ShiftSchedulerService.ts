@@ -272,6 +272,10 @@ function updateHolidayCache(holidays: HolidayRow[]): void {
     }
 }
 
+export function getCachedHolidayName(yyyyMmDd: string): string | null {
+    return cachedHolidayMap.get(yyyyMmDd) ?? null;
+}
+
 function getWibDayOfWeek(yyyyMmDd: string): number {
     // Parse sebagai tengah hari WIB agar aman dari geser timezone
     const d = new Date(`${yyyyMmDd}T12:00:00+07:00`);

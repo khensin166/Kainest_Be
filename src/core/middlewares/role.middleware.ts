@@ -19,9 +19,10 @@ export const requireAdmin = async (c: Context, next: Next) => {
     return c.json({ success: false, message: "Akses ditolak: Hanya Administrator yang diizinkan mengakses resource ini" }, 403);
   }
 
-  // Jika perlu, simpan session ke context agar tidak perlu getSession lagi di controller
+  // Jika perlu, simpan session & userId ke context agar tidak perlu getSession lagi di controller
   c.set("session", session);
   c.set("user", session.user);
+  c.set("userId", session.user.id);
 
   await next();
 };
