@@ -199,8 +199,27 @@ export function parseShiftSheetValues(
 }
 
 /**
+ * Menghasilkan daftar kandidat nama tab Google Spreadsheet berdasarkan bulan target WIB.
+ * Prioritas: `${BULAN}_ALTO'${YY}` (tanpa spasi, mis. `DESEMBER_ALTO'26`, `JANUARI_ALTO'27`),
+ * lalu `${BULAN} _ALTO'${YY}` (dengan spasi), dan fallback ke `${BULAN}'${YY}`.
+ */
+export function buildCandidateTabNames(targetDate: Date = new Date()): string[] {
+    const timeZone = "Asia/Jakarta";
+    const monthName = targetDate
+        .toLocaleString("id-ID", { month: "long", timeZone })
+        .toUpperCase();
+    const shortYear = targetDate.toLocaleString("id-ID", { year: "2-digit", timeZone });
+
+    return [
+        `${monthName}_ALTO'${shortYear}`,
+        `${monthName} _ALTO'${shortYear}`,
+        `${monthName}'${shortYear}`,
+    ];
+}
+
+/**
  * Mengambil jadwal & daftar hari libur nasional dari Google Spreadsheet untuk bulan target (default bulan berjalan WIB).
- * Memprioritaskan tab `${BULAN} _ALTO'${YY}` dan fallback ke `${BULAN}'${YY}`.
+ * Memprioritaskan tab `${BULAN}_ALTO'${YY}` (tanpa spasi) lalu `${BULAN} _ALTO'${YY}`, dan fallback ke `${BULAN}'${YY}`.
  */
 export const fetchShiftSheetWithHolidays = async (
     targetDate: Date = new Date()
@@ -215,10 +234,6 @@ export const fetchShiftSheetWithHolidays = async (
     const sheets = google.sheets({ version: "v4", auth: googleApiKey });
     const timeZone = "Asia/Jakarta";
 
-    const monthName = targetDate
-        .toLocaleString("id-ID", { month: "long", timeZone })
-        .toUpperCase();
-    const shortYear = targetDate.toLocaleString("id-ID", { year: "2-digit", timeZone });
     const yearNum = Number.parseInt(
         targetDate.toLocaleString("en-CA", { year: "numeric", timeZone }),
         10
@@ -228,10 +243,7 @@ export const fetchShiftSheetWithHolidays = async (
         10
     );
 
-    const candidateTabs = [
-        `${monthName} _ALTO'${shortYear}`,
-        `${monthName}'${shortYear}`,
-    ];
+    const candidateTabs = buildCandidateTabNames(targetDate);
 
     let lastError: any = null;
     for (const tabName of candidateTabs) {
