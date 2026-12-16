@@ -535,7 +535,7 @@ export function startShiftScheduler(): void {
     });
     logger.info("[Scheduler] → Job sinkronisasi harian (00:05 WIB) terdaftar.");
 
-    // Startup: Jadwalkan pengingat sisa hari ini langsung saat aplikasi menyala
-    logger.info("[Scheduler] → Menjadwalkan pengingat hari ini saat startup...");
-    scheduleRemindersForToday();
+    // Startup: Sinkronkan sheet bulan berjalan ke DB lalu jadwalkan pengingat hari ini
+    logger.info("[Scheduler] → Menyinkronkan jadwal bulan berjalan & menjadwalkan pengingat hari ini saat startup...");
+    syncSheetToDatabase().catch(() => scheduleRemindersForToday());
 }

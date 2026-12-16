@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  buildCandidateTabNames,
   parseIndonesianDateText,
   parseShiftSheetValues,
 } from "../../../../infrastructure/google/sheetClient.js";
@@ -114,5 +115,18 @@ describe("Google Sheet ALTO Hybrid Parser & Reminder Builder", () => {
     expect(byType.get("WORSHIP_SUN_S1")).toMatchObject({ time_start: "16:00", reminder_time: "15:00" });
     expect(byType.get("WORSHIP_SUN_S2")).toMatchObject({ time_start: "10:00", reminder_time: "09:00" });
     expect(byType.get("WORSHIP_SUN_S3")).toMatchObject({ time_start: "16:00", reminder_time: "15:00" });
+  });
+
+  it("prioritizes ALTO tab without space (DESEMBER_ALTO'26, JANUARI_ALTO'27) before spaced and legacy tabs", () => {
+    expect(buildCandidateTabNames(new Date("2026-12-16T12:00:00+07:00"))).toEqual([
+      "DESEMBER_ALTO'26",
+      "DESEMBER _ALTO'26",
+      "DESEMBER'26",
+    ]);
+    expect(buildCandidateTabNames(new Date("2027-01-05T12:00:00+07:00"))).toEqual([
+      "JANUARI_ALTO'27",
+      "JANUARI _ALTO'27",
+      "JANUARI'27",
+    ]);
   });
 });
