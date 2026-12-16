@@ -212,25 +212,29 @@ export const getNextAlarmController = async (c: Context) => {
     }
     const { dateStr, dateObj, dayOfWeek, dayName } = resolvedDate;
 
-    // Cari user pemilik (default "Kenan", bisa dioverride via SHIFT_REMINDER_OWNER_NAME)
+    // Cari semua kandidat user pemilik (default "Kenan", diurutkan nama terpanjang dulu
+    // agar selaras dengan matching di ShiftSchedulerService meskipun ada >1 akun bernama "Kenan")
     const users = await prisma.user.findMany({
       select: { id: true, name: true },
     });
-    const owner = users.find((u) => isShiftReminderOwner(u));
+    const ownerCandidates = users
+      .filter((u) => isShiftReminderOwner(u))
+      .sort((a, b) => (b.name?.length || 0) - (a.name?.length || 0));
 
-    if (!owner) {
+    if (ownerCandidates.length === 0) {
       return c.json(
         { success: false, message: "Owner user not found in database" },
         404
       );
     }
 
-    let userShift = await prisma.userShift.findUnique({
+    const ownerIds = ownerCandidates.map((u) => u.id);
+    const targetDateUtc = new Date(dateStr);
+
+    let userShift = await prisma.userShift.findFirst({
       where: {
-        userId_date: {
-          userId: owner.id,
-          date: new Date(dateStr),
-        },
+        userId: { in: ownerIds },
+        date: targetDateUtc,
       },
     });
 
@@ -244,12 +248,10 @@ export const getNextAlarmController = async (c: Context) => {
       logger.info(`[NextAlarm] Jadwal ${dateStr} belum ada di DB, mencoba auto-sync sheet...`);
       try {
         await syncSheetToDatabase(dateObj);
-        userShift = await prisma.userShift.findUnique({
+        userShift = await prisma.userShift.findFirst({
           where: {
-            userId_date: {
-              userId: owner.id,
-              date: new Date(dateStr),
-            },
+            userId: { in: ownerIds },
+            date: targetDateUtc,
           },
         });
       } catch (syncErr: any) {
